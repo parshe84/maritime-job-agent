@@ -11,6 +11,8 @@ config.yaml, дедуплицирует по seen_vacancies.json и, если е
 """
 from __future__ import annotations
 
+import re
+from datetime import date, datetime
 import importlib
 import json
 import logging
@@ -21,7 +23,7 @@ from pathlib import Path
 import yaml
 
 import parsers as parsers_pkg
-from parsers.base import Vacancy, evaluate_vessel, matches_any, parse_salary_usd, polite_sleep, position_matches, posted_days_ago, is_capesize
+from parsers.base import priority_label, Vacancy, evaluate_vessel, matches_any, parse_salary_usd, polite_sleep, position_matches, posted_days_ago, is_capesize
 from mailer import send_digest, MailerConfigError
 from telegram_notify import send_telegram, telegram_configured
 
@@ -100,6 +102,35 @@ def run_all_parsers(config: dict) -> list[Vacancy]:
     return all_vacancies
 
 
+def joining_date(text):
+    match = re.search(
+        r"\b(?:joining(?: date)?|start date|contract start time|join date|дата посадки|посадка|valabilitate)"
+        r"\s*[:\-]?\s*(?:\d{1,2}\s*[-–]\s*)?(\d{1,2}(?:[./-]\d{1,2}[./-]|\s+[a-z]{3,9}\s+)\d{4}|\d{4}-\d\d-\d\d)\b",
+        text, re.I)
+    if match:
+        for fmt in ("%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y"):
+            try:
+                return datetime.strptime(match[1], fmt).date()
+            except ValueError:
+                continue
+    return None
+
+
+def stale(text, filters):
+    start = joining_date(text)
+    if start:
+        return start < date.today()
+    age = posted_days_ago(text)
+    return age is not None and age > filters.get("max_age_days", 21)
+
+
+def priority(v, filters):
+    text = " ".join((v.vessel_type, v.raw_text, v.company, v.title))
+    label = priority_label(text, filters)
+    company = matches_any(text, filters.get("companies", []))
+    return (not v.is_capesize, not bool(label and label != "Cape+"), not company)
+
+
 def matches_filters(vacancy: Vacancy, config: dict) -> bool:
     filters = config.get("filters", {})
     haystack = " ".join([vacancy.title, vacancy.vessel_type, vacancy.raw_text])
@@ -107,8 +138,7 @@ def matches_filters(vacancy: Vacancy, config: dict) -> bool:
     if not position_matches(haystack, filters):
         return False
 
-    age = posted_days_ago(vacancy.raw_text)
-    if age is not None and age > filters.get("max_age_days", 21):
+    if stale(vacancy.raw_text, filters):
         return False  # старое объявление, вакансия скорее всего закрыта
 
     vessel_matched, vessel_class_unknown = evaluate_vessel(haystack, filters)
@@ -146,9 +176,8 @@ def rejection_reason(vacancy: Vacancy, config: dict) -> str:
     (для логов — чтобы было видно реальные данные, а не только счётчик)."""
     filters = config.get("filters", {})
     haystack = " ".join([vacancy.title, vacancy.vessel_type, vacancy.raw_text])
-    age = posted_days_ago(vacancy.raw_text)
-    if age is not None and age > filters.get("max_age_days", 21):
-        return f"НЕТ: объявлению {age} дн."
+    if stale(vacancy.raw_text, filters):
+        return "НЕТ: прошла дата посадки или объявление устарело"
     vessel_ok, unknown = evaluate_vessel(haystack, filters)
     if not vessel_ok:
         return "НЕТ: судно не балкер подходящего размера (или DWT/GT < порога)"
@@ -191,6 +220,16 @@ def main() -> int:
     log_candidates(all_vacancies, config)
     logger.info("Подходят под критерии фильтра: %d", len(matched))
 
+    filters = config["filters"]
+    matched.sort(key=lambda v: priority(v, filters))
+    unique = {}
+    for v in matched:
+        unique.setdefault(v.id, v)
+    matched = list(unique.values())
+    for v in matched:
+        label = priority_label(" ".join((v.title, v.vessel_type, v.raw_text)), filters)
+        if label and label != "Cape+":
+            v.title = f"{v.title} [{label}]"
     new_vacancies = [v for v in matched if v.id not in seen]
     # Кейпсайзы — первыми (в письме и в логе)
     new_vacancies.sort(key=lambda v: not v.is_capesize)
@@ -268,3 +307,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

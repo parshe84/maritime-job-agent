@@ -10,6 +10,8 @@ filters:
     - captain
     - master
     - капитан*      # "*" = любое окончание: капитан, капитана, капитаны
+    - comandant
+    - kapitan
     - mst           # сокращение Master в объявлениях ("MST for bulk carrier")
 
   # Фразы, которые НЕ означают должность капитана, хотя содержат это слово.
@@ -53,6 +55,10 @@ filters:
   bulk_generic_keywords:
     - bulk carrier
     - bulker
+    - vrachier*
+    - masowiec*
+    - рудовоз*
+    - dry bulk
     - ore carrier
     - bulk          # в Telegram пишут коротко: "Master on bulk"
     - балкер*
@@ -72,6 +78,10 @@ filters:
     - newcastlemax
     - vloc
     - vlbc
+    - guaibamax
+    - large ore carrier
+    - newcastle max
+    - vale max
     - valemax
     - chinamax
     - very large ore carrier
@@ -80,6 +90,12 @@ filters:
     - кэйпсайз*
 
   # Минимальная зарплата в USD/мес.
+  priority_dwt: [[300000, 410000], [200000, 230000]]
+  vessel_names: [Berge Aconcagua, Berge Atlas, Berge Bintumani, Mount Denali, Mount Neblina, Cape Astra, True Champion]
+  fuel_terms: [dual fuel, dualfuel, ME-GI, X-DF, MEGI, XDF, LNG powered, LNG fuelled, LNG fueled]
+  companies: [Berge Bulk, Danica, Marine Bureau, Fair Play Maritime, Nedcon, Rom Trust,
+              Eastern Pacific Shipping, Anglo American, Anglo-Eastern, Oldendorff,
+              CMB.TECH, COSCO Shipping Bulk, Pan Ocean, HMM Ocean Service, Polsteam, PŻM]
   min_salary_usd: 10500
 
   # Зарплаты в евро пересчитываются в USD по этому курсу (обновляйте при необходимости)
@@ -121,9 +137,8 @@ sources:
   martide: { enabled: true }
   jobmarineman: { enabled: true }
   crewell: { enabled: true }
-  # Maritime-Zone с 2026-10 отдаёт 403 на ВСЁ, включая главную и страницу
-  # входа — ни браузер, ни логин не помогают. Включите обратно, если сайт откроется.
-  maritime_zone: { enabled: false }
+  maritime_zone: { enabled: true }
+  watchboards: { enabled: true }
   turtle: { enabled: true }
   # FindSeafarer: раздела со списком вакансий не найдено (2026-11-03)
   findseafarer: { enabled: false }
@@ -153,3 +168,51 @@ telegram_channels:
   - pervoemorskoe   # Первое Морское Агентство, рус., балкеры/сухогрузы
   - crewworks       # CREW WORK, рус.
   - jobs_seafarers  # YCrewing, англ.
+  - job_for_seaman
+  - univis_crewing
+
+# Только открытые страницы. Отдельные сайты могут отдавать пустую форму или HTTP 403.
+watchboards:
+  tidearo:
+    urls: [https://tidearo.com/jobs/master/bulk-carrier, https://tidearo.com/jobs]
+    path: '/job/[^/]+-\d+$'
+  deckilo:
+    urls: ['https://www.deckilo.com/en/jobs/master', 'https://www.deckilo.com/en/jobs/master?page=2']
+    path: '/en/offer/[\da-f-]{32,36}(/full)?$'
+  crewboard:
+    urls: ['https://crew-board.net/vacancies/external', 'https://crew-board.net/vacancies/external?page=2']
+    path: '/vacancies/(external/)?[\da-f-]{32,36}$'
+  rynda:
+    urls: [https://crewing.rynda.io/en/jobs/master/bulk-carrier, https://crewing.rynda.io/en/jobs/master/bulk-carrier/page-2]
+    path: '/en/jobs/[^/]+-\d+$'
+  ainostri:
+    urls: [https://www.ainostri.ro/oferte/maritim/master/pagina-1, https://www.ainostri.ro/oferte/maritim/master/pagina-2]
+    path: '/oferte/maritim/(master/)?(?!pagina-)[^/]+-\d+$'
+    rank_page: true
+  danica:
+    urls: [https://danica-crewing.com/vacancies]
+    js: true
+  marine_bureau:
+    urls: [https://mb.od.ua/en/vacancies/]
+  fair_play:
+    urls: [https://www.fairplay.ro/]
+  nedcon:
+    urls: [https://nedcon.ro/crewing/]
+  berge_agents:
+    urls: [https://www.bergebulk.com/careers-with-berge-bulk/careers-at-sea/manning-agents/]
+  eastern_pacific:
+    urls: [https://www.epshipping.com.sg/at-sea/]
+  anglo_eastern:
+    urls: [https://www.angloeastern.com/careers/category/seafarer/]
+  anglo_american:
+    urls: [https://www.angloamerican.com/careers/job-opportunities]
+  cmb:
+    urls: [https://cmb.tech/vacancies]
+  cosco_bulk:
+    urls: [https://ebulk.coscoshipping.com/]
+  pan_ocean:
+    urls: [https://www.panocean.com/]
+  hmm:
+    urls: [https://www.hos21.com/recruit/sea_job_info_en.aspx]
+  polsteam:
+    urls: [https://polsteam.com/kariera/na-morzu/]

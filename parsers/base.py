@@ -237,20 +237,19 @@ def extract_dwt(text: str) -> int | None:
     """Пытается найти дедвейт судна в тексте, например '180,000 DWT' -> 180000."""
     if not text:
         return None
-    # "180,000 DWT", "55 875 двт" — число перед единицей...
-    match = re.search(NUM + r"\s*(?:dwt|двт|тдв)", text, re.IGNORECASE)
-    # ...или "DWT 55875", "DWT: 55 875" — после
-    if not match:
-        match = re.search(r"(?:dwt|двт|тдв)\s*[:\-–—=]?\s*" + NUM, text, re.IGNORECASE)
-    if not match:
-        return None
-    cleaned = match.group(1).strip().replace(" ", "").replace(",", "").rstrip(".")
-    if re.fullmatch(r"\d{1,3}(\.\d{3})+", cleaned):
-        cleaned = cleaned.replace(".", "")
-    try:
-        return int(float(cleaned))
-    except ValueError:
-        return None
+    text = text.replace("\u202f", " ").replace("\xa0", " ")
+    unit = r"\b(?:dwt|двт|тдв|deadweight(?: tonnage)?|дедвейт)\b"
+    number = r"(?<!\d)(\d{3}\s*[kк]\b|" + NUM[1:-1] + r")"
+    for pattern in (unit + r"\s*[:\-–—=]?\s*(?:of\s+)?" + number,
+                    number + r"\s*(?:mt|tons?|tonnes?)?\s*" + unit):
+        for match in re.finditer(pattern, text, re.I):
+            value = match[1]
+            if value[-1].lower() in ("k", "к"):
+                return int(value[:-1]) * 1000
+            dwt = _to_int(value)
+            if dwt and 3000 <= dwt <= 600000:
+                return dwt
+    return None
 
 
 # Число вида "180,000" / "85 000" / "55.875" / "170000" (группы по 3 цифры),
@@ -291,10 +290,35 @@ DEFAULT_CAPESIZE_KEYWORDS = [
 ]
 
 
+def priority_label(text: str, filters: dict) -> str:
+    """Размер — ориентир для проверки, не доказательство класса или топлива."""
+    normalized = re.sub(r"[\s‐‑–—-]+", " ", text)
+    named = matches_any(text, filters.get("vessel_names", []))
+    bulk = matches_any(text, filters.get("bulk_generic_keywords") or GENERIC_BULK_CARRIER_KEYWORDS)
+    explicit = matches_any(normalized, filters.get("capesize_keywords") or DEFAULT_CAPESIZE_KEYWORDS)
+    if not (named or explicit) and re.search(
+            r"\b(?:tankers?|vlcc|vlccs|lngc|lpgc|lng carrier|lpg carrier|container|ro-ro|танкер\w*)\b", text, re.I):
+        return ""
+    dwt = extract_dwt(text)
+    tags = []
+    for low, high in filters.get("priority_dwt", []):
+        if dwt and low <= dwt <= high:
+            tags.append(f"{dwt:,} DWT" + ("" if bulk or named or explicit else " · уточнить тип"))
+            break
+    if named:
+        tags.append("судно из списка")
+    if explicit and not tags:
+        tags.append("Cape+")
+    if (bulk or named or explicit or tags) and (not dwt or dwt >= filters.get("dwt_min", 150000)):
+        if matches_any(normalized, [w.replace("-", " ") for w in filters.get("fuel_terms", [])]):
+            tags.append("DF" if not matches_any(text, ["LNG"]) else "LNG / DF")
+    return " · ".join(tags)
+
+
 def is_capesize(text: str, filters: dict) -> bool:
     """Кейпсайз (приоритет №1): класс назван явно, ИЛИ это балкер/рудовоз и
     DWT >= capesize_dwt_min (170 000) или GT >= capesize_gt_min (80 000)."""
-    if matches_any(text, filters.get("capesize_keywords") or DEFAULT_CAPESIZE_KEYWORDS):
+    if priority_label(text, filters):
         return True
     if not matches_any(text, filters.get("bulk_generic_keywords") or GENERIC_BULK_CARRIER_KEYWORDS):
         return False  # VLCC-танкер на 300 000 DWT — не кейпсайз
@@ -562,3 +586,4 @@ def parse_listing_html(
         )
 
     return vacancies
+
