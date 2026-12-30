@@ -78,9 +78,14 @@ def scan(name, spec, config):
         offset = (int(datetime.now(timezone.utc).timestamp() // 3600) * budget) % len(pending)
         pending = pending[offset:] + pending[:offset]
     for target, card, hint in pending:
+        # A sidebar mentioning bulk carriers must not override the actual title.
+        if re.search(r"^(?:master|captain)\s+(?:(?:on|for)\s+)?(?:an?\s+)?"
+                     r"(?:vlcc|ahts|anchor handling|tug|tanker|container|lng carrier|lpg carrier|"
+                     r"oil tanker|chemical tanker|cruise ship|ctv|psv)\b", card, re.I):
+            continue
         if target in visited or target in found:
             continue
-        if re.search(r"\b(?:tanker|container ship|lng carrier|lpg carrier|cruise ship)\b", hint, re.I):
+        if re.search(r"\b(?:vlcc|ahts|tanker|container ship|lng carrier|lpg carrier|cruise ship)\b", hint, re.I):
             continue
         body = ""
         if budget and not extract_dwt(card) and (len(card) < 1000):

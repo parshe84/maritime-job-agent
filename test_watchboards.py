@@ -76,3 +76,48 @@ class WatchTests(unittest.TestCase):
         a, b = [self.vacancy(t) for t in ("Master Danica Capesize", "Master Capesize")]
         self.assertLess(priority(a, self.f), priority(b, self.f))
         self.assertIn("LNG", priority_label("Master Bulk Carrier LNG Dual Fuel", self.f))
+
+    def test_calendar_dates(self):
+        with patch("main.date") as clock:
+            clock.today.return_value = date(2026, 12, 30)
+            self.assertTrue(stale("Posted 30 Nov Contract -", self.f))
+            self.assertFalse(stale("Posted 30 Nov Joining date 15 Jan 2027", self.f))
+            self.assertTrue(stale("Joining date 29 Nov – 29 Dec 2026", self.f))
+            self.assertTrue(stale("Joining · 15 Dec 2026", self.f))
+            clock.today.return_value = date(2027, 1, 5)
+            self.assertFalse(stale("Posted 30 Dec", self.f))
+            self.assertTrue(stale("Posted 30 Nov", self.f))
+
+    @patch("parsers.watchboards.http_get")
+    def test_unrelated_sidebar(self, get):
+        for ship in ("VLCC", "Anchor Handling Tug Supply Vessel"):
+            get.return_value.text = f'<a href="/jobs/master-34">Master on {ship}</a><aside>Bulk Carrier</aside>'
+            self.assertFalse(scan("test", {"urls": ["https://example.org"]}, self.cfg))
+
+    def test_large_digest(self):
+        import main
+        for count in (60, 66):
+            seen = {}
+            rows = [Vacancy("rynda", "Master", f"https://example.org/{i}",
+                            raw_text="Bulk Carrier") for i in range(count)]
+            rows[-1].raw_text = "Newcastlemax"
+            with (patch("main.run_all_parsers", return_value=rows),
+                  patch("main.load_seen", side_effect=lambda: dict(seen)),
+                  patch("main.save_seen", side_effect=seen.update) as save,
+                  patch("main.send_digest") as send,
+                  patch("main.telegram_configured", return_value=False),
+                  patch("main.logger")):
+                send.side_effect = RuntimeError("offline")
+                self.assertEqual(main.main(), 1)
+                save.assert_not_called()
+                send.side_effect = None
+                self.assertEqual(main.main(), 0)
+                first = send.call_args.args[0]
+                self.assertEqual(len(first), 40)
+                self.assertEqual(first[0].id, rows[-1].id)
+                self.assertEqual(set(seen), {v.id for v in first})
+                self.assertEqual(main.main(), 0)
+                self.assertEqual(len(send.call_args.args[0]), count - 40)
+                self.assertEqual(len(seen), count)
+                self.assertEqual(main.main(), 0)
+                self.assertEqual(send.call_count, 3)

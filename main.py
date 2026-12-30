@@ -105,7 +105,7 @@ def run_all_parsers(config: dict) -> list[Vacancy]:
 def joining_date(text):
     match = re.search(
         r"\b(?:joining(?: date)?|start date|contract start time|join date|дата посадки|посадка|valabilitate)"
-        r"\s*[:\-]?\s*(?:\d{1,2}\s*[-–]\s*)?(\d{1,2}(?:[./-]\d{1,2}[./-]|\s+[a-z]{3,9}\s+)\d{4}|\d{4}-\d\d-\d\d)\b",
+        r"\s*[:·\-]?\s*(?:\d{1,2}(?:\s+[a-z]{3,9}(?:\s+\d{4})?)?\s*[-–—]\s*)?(\d{1,2}(?:[./-]\d{1,2}[./-]|\s+[a-z]{3,9}\s+)\d{4}|\d{4}-\d\d-\d\d)\b",
         text, re.I)
     if match:
         for fmt in ("%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y"):
@@ -116,11 +116,29 @@ def joining_date(text):
     return None
 
 
+def calendar_age(text):
+    """Rynda displays e.g. 'Posted 30 Nov', including across New Year."""
+    match = re.search(r"\bposted\s*:?\s*(\d{1,2})\s+([a-z]{3,9})(?:,?\s+(\d{4}))?\b", text, re.I)
+    if not match:
+        return None
+    today = date.today()
+    for year in ([int(match[3])] if match[3] else range(today.year, today.year - 5, -1)):
+        try:
+            published = datetime.strptime(f"{match[1]} {match[2][:3]} {year}", "%d %b %Y").date()
+        except ValueError:
+            continue
+        if published <= today:
+            return (today - published).days
+    return None
+
+
 def stale(text, filters):
     start = joining_date(text)
     if start:
         return start < date.today()
-    age = posted_days_ago(text)
+    age = calendar_age(text)
+    if age is None:
+        age = posted_days_ago(text)
     return age is not None and age > filters.get("max_age_days", 21)
 
 
@@ -223,7 +241,15 @@ def main() -> int:
     filters = config["filters"]
     matched.sort(key=lambda v: priority(v, filters))
     unique = {}
+    long_cards = set()
     for v in matched:
+        # A broken listing parser can assign the same table to many URLs.
+        # Keep one representative, without collapsing short generic titles.
+        if len(v.raw_text) >= 500:
+            card = (v.source, " ".join(v.raw_text.split()))
+            if card in long_cards:
+                continue
+            long_cards.add(card)
         unique.setdefault(v.id, v)
     matched = list(unique.values())
     for v in matched:
@@ -250,19 +276,15 @@ def main() -> int:
         logger.info("Новых подходящих вакансий нет — письмо не отправляется. Тишина.")
         return 0
 
-    # Предохранитель: реальных вакансий Master на балкерах за один запуск
-    # бывает единицы. Десятки "совпадений" сразу почти наверняка означают
-    # поломку парсера (так было 2026-11-03: карточкой стала вся таблица и
-    # ушло письмо на 150 ложных вакансий). Лучше не слать мусор и упасть
-    # красным в Actions, чтобы это было видно.
+    # Keep the cap without marking unsent links as delivered. Recheck them
+    # against live listings on the next run, including expiry and salary.
     limit = config.get("filters", {}).get("max_new_per_run", 40)
+    if not isinstance(limit, int) or limit < 1:
+        raise ValueError("max_new_per_run must be a positive integer")
     if len(new_vacancies) > limit:
-        logger.error(
-            "Подозрительно много новых совпадений (%d > %d) — вероятно, сломался "
-            "парсер. Письмо НЕ отправлено, вакансии не помечены как отправленные.",
-            len(new_vacancies), limit,
-        )
-        return 1
+        logger.warning("Новых вакансий %d, отправляем первые %d по приоритету. "
+                       "Остальные не отмечаем отправленными.", len(new_vacancies), limit)
+        new_vacancies = new_vacancies[:limit]
 
     # Доставка: почта и Telegram независимо друг от друга. Вакансии помечаются
     # отправленными, если дошли ХОТЯ БЫ по одному каналу; если не дошли никуда —
